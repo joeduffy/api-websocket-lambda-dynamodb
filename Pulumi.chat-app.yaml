@@ -1,0 +1,5 @@
+environment:
+  - cloud-accounts/aws-dev-sandbox
+config:
+  aws-native:region: us-west-2
+  aws:region: us-west-2
