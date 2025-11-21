@@ -1,0 +1,54 @@
+{
+    "resources": [
+        {
+            "type": "aws-native:dynamodb:Table",
+            "name": "chat-app-api-table",
+            "id": "simplechat_connections"
+        },
+        {
+            "type": "aws-native:iam:Role",
+            "name": "connect-lambda-ServiceRole",
+            "id": "chat-app-connectlambdaServiceRole04DCF570-VMkoVtibwhMo"
+        },
+        {
+            "type": "aws-native:lambda:Function",
+            "name": "connect-lambda",
+            "id": "chat-app-connectlambdaFFAE59F3-nBvr1AGDOJHI"
+        },
+        {
+            "type": "aws-native:iam:Role",
+            "name": "disconnect-lambda-ServiceRole",
+            "id": "chat-app-disconnectlambdaServiceRole2779F08C-25V6GnTP7GFK"
+        },
+        {
+            "type": "aws-native:lambda:Function",
+            "name": "disconnect-lambda",
+            "id": "chat-app-disconnectlambdaAC22A441-meCsJDujQMB0"
+        },
+        {
+            "type": "aws-native:iam:Role",
+            "name": "message-lambda-ServiceRole",
+            "id": "chat-app-messagelambdaServiceRole544EC18A-sH1Y8ao6yKmI"
+        },
+        {
+            "type": "aws-native:lambda:Function",
+            "name": "message-lambda",
+            "id": "chat-app-messagelambda16C1C2A3-sfR52miHBFYu"
+        },
+        {
+            "type": "aws-native:apigatewayv2:Api",
+            "name": "chat-app-api",
+            "id": "ouw5lr1jtj"
+        },
+        {
+            "type": "aws-native:iam:Role",
+            "name": "chat-app-api-iam-role",
+            "id": "chat-app-chatappapiiamrole2977C2A3-53hWCpiV43Fr"
+        },
+        {
+            "type": "aws:apigatewayv2/stage:Stage",
+            "name": "chat-app-api-stage",
+            "id": "ouw5lr1jtj/dev"
+        }
+    ]
+}

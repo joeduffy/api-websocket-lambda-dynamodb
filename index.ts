@@ -1,167 +1,324 @@
-#!/usr/bin/env node
-import {AssetCode, Function, Runtime} from "aws-cdk-lib/aws-lambda";
-import {CfnApi, CfnDeployment, CfnIntegration, CfnRoute, CfnStage} from "aws-cdk-lib/aws-apigatewayv2";
-import {App, Duration, RemovalPolicy, Stack, StackProps} from 'aws-cdk-lib';
-import {Effect, PolicyStatement, Role, ServicePrincipal} from "aws-cdk-lib/aws-iam";
-import { AttributeType, Table } from "aws-cdk-lib/aws-dynamodb";
-import { Construct } from 'constructs';
-import { CfnOutput } from "aws-cdk-lib";
-import config from './config.json';
+import * as pulumi from "@pulumi/pulumi";
+import * as aws from "@pulumi/aws-native";
+import * as awsClassic from "@pulumi/aws";
 
-class ChatAppStack extends Stack {
-    constructor(scope: Construct, id: string, props?: StackProps) {
-        super(scope, id, props);
-        const tableName = "simplechat_connections";
+const awsConfig = new pulumi.Config("aws-native");
+const region = awsConfig.require("region");
 
-        // initialise api
-        const name = id + "-api"
-        const api = new CfnApi(this, name, {
-            name: "ChatAppApi",
-            protocolType: "WEBSOCKET",
-            routeSelectionExpression: "$request.body.action",
-        });
-        const table = new Table(this, `${name}-table`, {
-            tableName: tableName,
-            partitionKey: {
-                name: "connectionId",
-                type: AttributeType.STRING,
+// Get AWS account ID from the current caller identity
+const accountId = pulumi.output(aws.getAccountId({})).accountId;
+
+const tableName = "simplechat_connections";
+
+// DynamoDB Table
+const table = new aws.dynamodb.Table("chat-app-api-table", {
+    tableName: tableName,
+    attributeDefinitions: [{
+        attributeName: "connectionId",
+        attributeType: "S",
+    }],
+    keySchema: [{
+        attributeName: "connectionId",
+        keyType: "HASH",
+    }],
+    provisionedThroughput: {
+        readCapacityUnits: 5,
+        writeCapacityUnits: 5,
+    },
+});
+
+// IAM Role for Connect Lambda with inline policy
+const connectLambdaRole = new aws.iam.Role("connect-lambda-ServiceRole", {
+    roleName: "chat-app-connectlambdaServiceRole04DCF570-VMkoVtibwhMo",
+    assumeRolePolicyDocument: {
+        Version: "2012-10-17",
+        Statement: [{
+            Effect: "Allow",
+            Principal: {
+                Service: "lambda.amazonaws.com",
             },
-            readCapacity: 5,
-            writeCapacity: 5,
-            removalPolicy: RemovalPolicy.DESTROY
-        });
+            Action: "sts:AssumeRole",
+        }],
+    },
+    managedPolicyArns: [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+    ],
+    policies: [pulumi.all([table.arn]).apply(([tableArn]) => ({
+        policyName: "connectlambdaServiceRoleDefaultPolicy53E94D8B",
+        policyDocument: {
+            Version: "2012-10-17",
+            Statement: [{
+                Effect: "Allow",
+                Action: [
+                    "dynamodb:BatchGetItem",
+                    "dynamodb:GetRecords",
+                    "dynamodb:GetShardIterator",
+                    "dynamodb:Query",
+                    "dynamodb:GetItem",
+                    "dynamodb:Scan",
+                    "dynamodb:ConditionCheckItem",
+                    "dynamodb:BatchWriteItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:DeleteItem",
+                    "dynamodb:DescribeTable",
+                ],
+                Resource: [
+                    tableArn,
+                ],
+            }],
+        },
+    }))],
+});
 
-        const connectFunc = new Function(this, 'connect-lambda', {
-            code: new AssetCode('./onconnect'),
-            handler: 'onconnectLambda.handler',
-            runtime: Runtime.NODEJS_LATEST,
-            timeout: Duration.seconds(300),
-            memorySize: 256,
-            environment: {
-                "TABLE_NAME": tableName,
-            }
-        });
+// Connect Lambda Function
+const connectFunc = new aws.lambda.Function("connect-lambda", {
+    code: {
+        zipFile: "placeholder", // Will be replaced during import
+    },
+    handler: "onconnectLambda.handler",
+    runtime: "nodejs18.x",
+    role: connectLambdaRole.arn,
+    timeout: 300,
+    memorySize: 256,
+    environment: {
+        variables: {
+            TABLE_NAME: tableName,
+        },
+    },
+});
 
-        table.grantReadWriteData(connectFunc)
+// IAM Role for Disconnect Lambda with inline policy
+const disconnectLambdaRole = new aws.iam.Role("disconnect-lambda-ServiceRole", {
+    roleName: "chat-app-disconnectlambdaServiceRole2779F08C-25V6GnTP7GFK",
+    assumeRolePolicyDocument: {
+        Version: "2012-10-17",
+        Statement: [{
+            Effect: "Allow",
+            Principal: {
+                Service: "lambda.amazonaws.com",
+            },
+            Action: "sts:AssumeRole",
+        }],
+    },
+    managedPolicyArns: [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+    ],
+    policies: [pulumi.all([table.arn]).apply(([tableArn]) => ({
+        policyName: "disconnectlambdaServiceRoleDefaultPolicy03D2B807",
+        policyDocument: {
+            Version: "2012-10-17",
+            Statement: [{
+                Effect: "Allow",
+                Action: [
+                    "dynamodb:BatchGetItem",
+                    "dynamodb:GetRecords",
+                    "dynamodb:GetShardIterator",
+                    "dynamodb:Query",
+                    "dynamodb:GetItem",
+                    "dynamodb:Scan",
+                    "dynamodb:ConditionCheckItem",
+                    "dynamodb:BatchWriteItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:DeleteItem",
+                    "dynamodb:DescribeTable",
+                ],
+                Resource: [
+                    tableArn,
+                ],
+            }],
+        },
+    }))],
+});
 
-        const disconnectFunc = new Function(this, 'disconnect-lambda', {
-            code: new AssetCode('./ondisconnect'),
-            handler: 'ondisconnectLambda.handler',
-            runtime: Runtime.NODEJS_LATEST,
-            timeout: Duration.seconds(300),
-            memorySize: 256,
-            environment: {
-                "TABLE_NAME": tableName,
-            }
-        });
+// Disconnect Lambda Function
+const disconnectFunc = new aws.lambda.Function("disconnect-lambda", {
+    code: {
+        zipFile: "placeholder", // Will be replaced during import
+    },
+    handler: "ondisconnectLambda.handler",
+    runtime: "nodejs18.x",
+    role: disconnectLambdaRole.arn,
+    timeout: 300,
+    memorySize: 256,
+    environment: {
+        variables: {
+            TABLE_NAME: tableName,
+        },
+    },
+});
 
-        table.grantReadWriteData(disconnectFunc);
+// WebSocket API
+const api = new aws.apigatewayv2.Api("chat-app-api", {
+    name: "ChatAppApi",
+    protocolType: "WEBSOCKET",
+    routeSelectionExpression: "$request.body.action",
+});
 
-        const messageFunc = new Function(this, 'message-lambda', {
-            code: new AssetCode('./sendmessage'),
-            handler: 'sendmessageLambda.handler',
-            runtime: Runtime.NODEJS_LATEST,
-            timeout: Duration.seconds(300),
-            memorySize: 256,
-            initialPolicy: [
-                new PolicyStatement({
-                    actions: [
-                        'execute-api:ManageConnections'
+// IAM Role for Message Lambda with inline policy
+const messageLambdaRole = new aws.iam.Role("message-lambda-ServiceRole", {
+    roleName: "chat-app-messagelambdaServiceRole544EC18A-sH1Y8ao6yKmI",
+    assumeRolePolicyDocument: {
+        Version: "2012-10-17",
+        Statement: [{
+            Effect: "Allow",
+            Principal: {
+                Service: "lambda.amazonaws.com",
+            },
+            Action: "sts:AssumeRole",
+        }],
+    },
+    managedPolicyArns: [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+    ],
+    policies: [pulumi.all([table.arn, api.apiId]).apply(([tableArn, apiId]) => ({
+        policyName: "messagelambdaServiceRoleDefaultPolicy76F57A7D",
+        policyDocument: {
+            Version: "2012-10-17",
+            Statement: [
+                {
+                    Effect: "Allow",
+                    Action: "execute-api:ManageConnections",
+                    Resource: `arn:aws:execute-api:us-west-2::${apiId}/*`,
+                },
+                {
+                    Effect: "Allow",
+                    Action: [
+                        "dynamodb:BatchGetItem",
+                        "dynamodb:GetRecords",
+                        "dynamodb:GetShardIterator",
+                        "dynamodb:Query",
+                        "dynamodb:GetItem",
+                        "dynamodb:Scan",
+                        "dynamodb:ConditionCheckItem",
+                        "dynamodb:BatchWriteItem",
+                        "dynamodb:PutItem",
+                        "dynamodb:UpdateItem",
+                        "dynamodb:DeleteItem",
+                        "dynamodb:DescribeTable",
                     ],
-                    resources: [
-                        "arn:aws:execute-api:" + config["region"] + ":" + config["account_id"] + ":" + api.ref + "/*"
+                    Resource: [
+                        tableArn,
                     ],
-                    effect: Effect.ALLOW,
-                })
+                },
             ],
-            environment: {
-                "TABLE_NAME": tableName,
-            }
-        });
+        },
+    }))],
+});
 
-        table.grantReadWriteData(messageFunc);
+// Message Lambda Function
+const messageFunc = new aws.lambda.Function("message-lambda", {
+    code: {
+        zipFile: "placeholder", // Will be replaced during import
+    },
+    handler: "sendmessageLambda.handler",
+    runtime: "nodejs18.x",
+    role: messageLambdaRole.arn,
+    timeout: 300,
+    memorySize: 256,
+    environment: {
+        variables: {
+            TABLE_NAME: tableName,
+        },
+    },
+});
 
-        // access role for the socket api to access the socket lambda
-        const policy = new PolicyStatement({
-            effect: Effect.ALLOW,
-            resources: [
-                connectFunc.functionArn,
-                disconnectFunc.functionArn,
-                messageFunc.functionArn
-            ],
-            actions: ["lambda:InvokeFunction"]
-        });
-
-        const role = new Role(this, `${name}-iam-role`, {
-            assumedBy: new ServicePrincipal("apigateway.amazonaws.com")
-        });
-        role.addToPolicy(policy);
-
-        // lambda integration
-        const connectIntegration = new CfnIntegration(this, "connect-lambda-integration", {
-            apiId: api.ref,
-            integrationType: "AWS_PROXY",
-            integrationUri: "arn:aws:apigateway:" + config["region"] + ":lambda:path/2015-03-31/functions/" + connectFunc.functionArn + "/invocations",
-            credentialsArn: role.roleArn,
+// IAM Role for API Gateway to invoke Lambda functions with inline policy
+const apiGatewayRole = new aws.iam.Role("chat-app-api-iam-role", {
+    roleName: "chat-app-chatappapiiamrole2977C2A3-53hWCpiV43Fr",
+    assumeRolePolicyDocument: {
+        Version: "2012-10-17",
+        Statement: [{
+            Effect: "Allow",
+            Principal: {
+                Service: "apigateway.amazonaws.com",
+            },
+            Action: "sts:AssumeRole",
+        }],
+    },
+    policies: [pulumi.all([connectFunc.arn, disconnectFunc.arn, messageFunc.arn]).apply(
+        ([connectArn, disconnectArn, messageArn]) => ({
+            policyName: "chatappapiiamroleDefaultPolicy6238E5A8",
+            policyDocument: {
+                Version: "2012-10-17",
+                Statement: [{
+                    Effect: "Allow",
+                    Action: "lambda:InvokeFunction",
+                    Resource: [connectArn, disconnectArn, messageArn],
+                }],
+            },
         })
-        const disconnectIntegration = new CfnIntegration(this, "disconnect-lambda-integration", {
-            apiId: api.ref,
-            integrationType: "AWS_PROXY",
-            integrationUri: "arn:aws:apigateway:" + config["region"] + ":lambda:path/2015-03-31/functions/" + disconnectFunc.functionArn + "/invocations",
-            credentialsArn: role.roleArn
-        })
-        const messageIntegration = new CfnIntegration(this, "message-lambda-integration", {
-            apiId: api.ref,
-            integrationType: "AWS_PROXY",
-            integrationUri: "arn:aws:apigateway:" + config["region"] + ":lambda:path/2015-03-31/functions/" + messageFunc.functionArn + "/invocations",
-            credentialsArn: role.roleArn
-        })
+    )],
+});
 
-        const connectRoute = new CfnRoute(this, "connect-route", {
-            apiId: api.ref,
-            routeKey: "$connect",
-            authorizationType: "NONE",
-            target: "integrations/" + connectIntegration.ref,
-        });
+// Lambda Integrations
+const connectIntegration = new aws.apigatewayv2.Integration("connect-lambda-integration", {
+    apiId: api.apiId,
+    integrationType: "AWS_PROXY",
+    integrationUri: pulumi.interpolate`arn:aws:apigateway:${region}:lambda:path/2015-03-31/functions/${connectFunc.arn}/invocations`,
+    credentialsArn: apiGatewayRole.arn,
+}, { import: "qhs9xhc" });
 
-        const disconnectRoute = new CfnRoute(this, "disconnect-route", {
-            apiId: api.ref,
-            routeKey: "$disconnect",
-            authorizationType: "NONE",
-            target: "integrations/" + disconnectIntegration.ref,
-        });
+const disconnectIntegration = new aws.apigatewayv2.Integration("disconnect-lambda-integration", {
+    apiId: api.apiId,
+    integrationType: "AWS_PROXY",
+    integrationUri: pulumi.interpolate`arn:aws:apigateway:${region}:lambda:path/2015-03-31/functions/${disconnectFunc.arn}/invocations`,
+    credentialsArn: apiGatewayRole.arn,
+}, { import: "l7ez8gh" });
 
-        const messageRoute = new CfnRoute(this, "message-route", {
-            apiId: api.ref,
-            routeKey: "sendmessage",
-            authorizationType: "NONE",
-            target: "integrations/" + messageIntegration.ref,
-        });
+const messageIntegration = new aws.apigatewayv2.Integration("message-lambda-integration", {
+    apiId: api.apiId,
+    integrationType: "AWS_PROXY",
+    integrationUri: pulumi.interpolate`arn:aws:apigateway:${region}:lambda:path/2015-03-31/functions/${messageFunc.arn}/invocations`,
+    credentialsArn: apiGatewayRole.arn,
+}, { import: "y7q2zqk" });
 
-        const deployment = new CfnDeployment(this, `${name}-deployment`, {
-            apiId: api.ref
-        });
+// Routes
+const connectRoute = new aws.apigatewayv2.Route("connect-route", {
+    apiId: api.apiId,
+    routeKey: "$connect",
+    authorizationType: "NONE",
+    target: pulumi.interpolate`integrations/${connectIntegration.integrationId}`,
+}, { import: "vbb4vr7" });
 
-        new CfnStage(this, `${name}-stage`, {
-            apiId: api.ref,
-            autoDeploy: true,
-            deploymentId: deployment.ref,
-            stageName: "dev"
-        });
+const disconnectRoute = new aws.apigatewayv2.Route("disconnect-route", {
+    apiId: api.apiId,
+    routeKey: "$disconnect",
+    authorizationType: "NONE",
+    target: pulumi.interpolate`integrations/${disconnectIntegration.integrationId}`,
+}, { import: "bh55160" });
 
-        deployment.node.addDependency(connectRoute);
-        deployment.node.addDependency(disconnectRoute);
-        deployment.node.addDependency(messageRoute);
+const messageRoute = new aws.apigatewayv2.Route("message-route", {
+    apiId: api.apiId,
+    routeKey: "sendmessage",
+    authorizationType: "NONE",
+    target: pulumi.interpolate`integrations/${messageIntegration.integrationId}`,
+}, { import: "4gzhslh" });
 
+// Deployment
+const deployment = new aws.apigatewayv2.Deployment("chat-app-api-deployment", {
+    apiId: api.apiId,
+}, { dependsOn: [connectRoute, disconnectRoute, messageRoute], import: "8zkn9w" });
 
-        // add the domain name of the ws api to the cloudformation outputs
-        new CfnOutput(this, "websocket-api-endpoint", {
-            description: "The endpoint for the websocket api",
-            value: api.attrApiEndpoint + "/dev",
-            exportName: "websocket-api-endpoint"
-        });
-    }
-}
-const app = new App();
-new ChatAppStack(app, `chat-app`);
-app.synth();
+// Stage - Using AWS Classic provider as AWS Native doesn't support Stage yet
+const stage = new awsClassic.apigatewayv2.Stage("chat-app-api-stage", {
+    apiId: api.apiId,
+    name: "dev",
+    autoDeploy: true,
+    deploymentId: deployment.deploymentId,
+});
+
+// Outputs
+export const tableNameOutput = table.tableName;
+export const awsRegion = region;
+export const awsAccountId = accountId;
+export const connectFunctionArn = connectFunc.arn;
+export const disconnectFunctionArn = disconnectFunc.arn;
+export const messageFunctionArn = messageFunc.arn;
+export const websocketApiId = api.apiId;
+export const websocketApiEndpoint = api.apiEndpoint;
+export const websocketStageName = stage.name;
+
+// WebSocket API Endpoint - equivalent to CloudFormation output "websocket-api-endpoint"
+export const websocketApiEndpointUrl = pulumi.interpolate`${api.apiEndpoint}/dev`;
